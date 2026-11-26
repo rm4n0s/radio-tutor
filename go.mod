@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/jfreymuth/oggvorbis v1.0.5
 	github.com/rm4n0s/errors v0.3.1
-	github.com/rm4n0s/glutter v1.17.14
+	github.com/rm4n0s/glutter v1.17.15
 	golang.org/x/image v0.47.0
 	golang.org/x/sys v0.49.0
 	golang.org/x/text v0.43.0
