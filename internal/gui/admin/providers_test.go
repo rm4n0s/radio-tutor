@@ -362,7 +362,11 @@ func TestProviderDelete(t *testing.T) {
 }
 
 func TestProviderActionFailureIsShown(t *testing.T) {
-	a := pump(t, config{setup: func(t *testing.T, env *app.Env) { addProvider(t, env, "Home AI", "", false) }})
+	var logged testutil.ErrorLog
+	a := pump(t, config{setup: func(t *testing.T, env *app.Env) {
+		logged.Attach(env)
+		addProvider(t, env, "Home AI", "", false)
+	}})
 	openProviders(t, a)
 	// The provider disappears behind the screen's back.
 	if err := a.Env.Providers.Delete(context.Background(), "Home AI"); err != nil {
@@ -370,6 +374,13 @@ func TestProviderActionFailureIsShown(t *testing.T) {
 	}
 	a.TapKey(KeyProviderActivePrefix + "Home AI")
 	waitText(t, a, "Something went wrong: there is no provider with this name (ProviderNotFound)")
+	// The route of the logged error starts at the method that started the work
+	// (State.GoErr hands it off with errors.Async).
+	errs := logged.Errors()
+	if len(errs) == 0 {
+		t.Fatal("the failure was not logged")
+	}
+	wantRoute(t, errs[len(errs)-1], "providersState.setActive->providersState.runStore->StateOf[...].GoErr->StateOf[...].GoErr.func1->providersState.setActive.1->Store.SetActive.ProviderNotFound")
 }
 
 func TestProvidersFileCannotBeUsed(t *testing.T) {

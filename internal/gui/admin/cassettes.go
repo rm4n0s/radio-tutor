@@ -50,10 +50,15 @@ func (s *cassettesState) DidChangeDependencies() {
 // reload reads the list on a goroutine.
 func (s *cassettesState) reload() {
 	env := app.ScopeOf(s.Context()).Env()
-	s.Go(func(ctx context.Context) {
-		gen := s.generation.Add(1)
-		list, err := env.Archive.List(ctx)
-		if err != nil && ctx.Err() == nil {
+	var gen int64
+	var list []archive.Installed // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		var err error
+		list, err = env.Archive.List(ctx)
+		return err
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("listing the cassettes failed", "err", err)
 		}
 		s.SetState(func() {
@@ -137,19 +142,20 @@ func (s *cassettesState) remove(scope *app.Scope, id, title string) {
 		if !a.confirmed {
 			return
 		}
-		s.Go(func(ctx context.Context) {
+		s.GoErr(func(ctx context.Context) error {
 			err := env.Archive.Remove(ctx, id)
 			if err == nil && a.deleteData {
 				err = removeCassetteData(ctx, env, id)
 			}
-			if err != nil && ctx.Err() == nil {
+			return err
+		}, func(err error) {
+			if err != nil {
 				env.Log.Error("removing a cassette failed", "id", id, "err", err)
 			}
 			s.SetState(func() {
-				switch {
-				case err == nil:
+				if err == nil {
 					showMessage(s.Context(), scope.T("admin.cassettes.removed", "title", title))
-				case ctx.Err() == nil:
+				} else {
 					showMessage(s.Context(), scope.Catalog().Msg(errMessage(err)))
 				}
 				s.reload()

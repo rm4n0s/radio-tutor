@@ -46,9 +46,13 @@ func (s *visibleState) DidChangeDependencies() {
 	for _, id := range env.Settings.Get().HiddenCassettes[username] {
 		s.hidden[id] = true
 	}
-	s.Go(func(ctx context.Context) {
-		list, err := env.Archive.List(ctx)
-		if err != nil && ctx.Err() == nil {
+	var list []archive.Installed // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		var err error
+		list, err = env.Archive.List(ctx)
+		return err
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("listing the cassettes failed", "err", err)
 		}
 		s.SetState(func() { s.installed, s.loaded = usable(list), true })
@@ -76,8 +80,8 @@ func (s *visibleState) toggle(id string, visible bool) {
 			s.hidden[id] = true
 		}
 	})
-	s.Go(func(ctx context.Context) {
-		err := env.Settings.Update(ctx, func(st *settings.Settings) {
+	s.GoErr(func(ctx context.Context) error {
+		return env.Settings.Update(ctx, func(st *settings.Settings) {
 			ids := slices.DeleteFunc(st.HiddenCassettes[username], func(x string) bool { return x == id })
 			if !visible {
 				ids = append(ids, id)
@@ -88,7 +92,8 @@ func (s *visibleState) toggle(id string, visible bool) {
 			}
 			st.HiddenCassettes[username] = ids
 		})
-		if err == nil || ctx.Err() != nil {
+	}, func(err error) {
+		if err == nil {
 			return
 		}
 		env.Log.Error("saving the hidden cassettes failed", "username", username, "err", err)

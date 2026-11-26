@@ -146,7 +146,7 @@ func (s *cassettePageState) submissionRow(bc m.BuildContext, scope *app.Scope, s
 	}
 	id := d.ID
 	open := func() {
-		openScreen(s, bc, func(m.BuildContext) m.Widget { return newSubmissionPage(person, id, sub.ID) }, func(context.Context) { s.SetState(s.reload) })
+		openScreen(s, bc, func(m.BuildContext) m.Widget { return newSubmissionPage(person, id, sub.ID) }, s.reload)
 	}
 	return m.NewCard(m.NewInkWell(m.NewPadding(m.NewEdgeInsetsAll(app.Gap), m.NewColumn(lines, m.ColumnOpts{CrossAxisAlignment: m.CrossAxisAlignmentStretch})),
 		m.InkWellOpts{Key: m.NewValueKey(KeySubmissionPrefix + sub.ID), OnTap: open}),
@@ -190,10 +190,15 @@ func (s *submissionPageState) DidChangeDependencies() {
 func (s *submissionPageState) reload() {
 	env := app.ScopeOf(s.Context()).Env()
 	w := s.Widget()
-	s.Go(func(ctx context.Context) {
-		gen := s.generation.Add(1)
-		d, err := loadReview(ctx, env, w.person.Username, w.cassetteID)
-		if err != nil && ctx.Err() == nil {
+	var gen int64
+	var d *reviewData // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		var err error
+		d, err = loadReview(ctx, env, w.person.Username, w.cassetteID)
+		return err
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("reading the progress failed", "username", w.person.Username, "cassette", w.cassetteID, "err", err)
 		}
 		s.SetState(func() {
@@ -385,16 +390,16 @@ func (s *submissionPageState) deletePhotos(scope *app.Scope, submissionID string
 		if !yes {
 			return
 		}
-		s.Go(func(ctx context.Context) {
-			err := deleteSubmissionPhotos(ctx, env, w.person.Username, w.cassetteID, submissionID)
-			if err != nil && ctx.Err() == nil {
+		s.GoErr(func(ctx context.Context) error {
+			return deleteSubmissionPhotos(ctx, env, w.person.Username, w.cassetteID, submissionID)
+		}, func(err error) {
+			if err != nil {
 				env.Log.Error("deleting the photos of a submission failed", "username", w.person.Username, "cassette", w.cassetteID, "submission", submissionID, "err", err)
 			}
 			s.SetState(func() {
-				switch {
-				case err == nil:
+				if err == nil {
 					showMessage(s.Context(), scope.T("admin.progress.photos_deleted"))
-				case ctx.Err() == nil:
+				} else {
 					showMessage(s.Context(), scope.Catalog().Msg(errMessage(err)))
 				}
 				s.reload()

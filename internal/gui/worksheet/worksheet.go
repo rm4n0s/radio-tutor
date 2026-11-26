@@ -91,7 +91,7 @@ func (s *screenState) DidChangeDependencies() {
 	env := app.ScopeOf(s.Context()).Env()
 	req := s.Widget().req
 	s.audio = newPromptAudio(env, req.FS)
-	s.Go(func(ctx context.Context) { s.load(ctx, env, req) })
+	s.reload()
 }
 
 // Dispose stops the prompt audio.
@@ -101,29 +101,39 @@ func (s *screenState) Dispose() {
 	}
 }
 
-// load reads the worksheet; it runs on a goroutine.
-func (s *screenState) load(ctx context.Context, env *app.Env, req student.WorksheetRequest) {
-	gen := s.generation.Add(1)
-	sh, err := loadSheet(ctx, env, req)
-	if err != nil && ctx.Err() == nil {
-		env.Log.Error("opening a worksheet failed", "username", req.Username, "cassette", req.Cassette.Manifest.ID, "err", err)
-	}
-	s.SetState(func() {
-		if s.generation.Load() != gen {
-			return
+// reload reads the worksheet on a goroutine and shows it. It runs on the UI
+// thread: the goroutine gets what it needs from the widgets as arguments, and
+// never reads a widget.
+func (s *screenState) reload() {
+	env, req := app.ScopeOf(s.Context()).Env(), s.Widget().req
+	var gen int64
+	var sh *sheet // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		var err error
+		sh, err = loadSheet(ctx, env, req)
+		return err
+	}, func(err error) {
+		if err != nil {
+			env.Log.Error("opening a worksheet failed", "username", req.Username, "cassette", req.Cassette.Manifest.ID, "err", err)
 		}
-		s.sheet, s.failed = sh, err != nil
-		s.selected = map[string]bool{}
-		if sh == nil {
-			return
-		}
-		n := 0
-		for _, ex := range sh.Exercises {
-			if ex.State == progress.StateAvailable && n < submission.MaxExercises {
-				s.selected[ex.ID] = true
-				n++
+		s.SetState(func() {
+			if s.generation.Load() != gen {
+				return
 			}
-		}
+			s.sheet, s.failed = sh, err != nil
+			s.selected = map[string]bool{}
+			if sh == nil {
+				return
+			}
+			n := 0
+			for _, ex := range sh.Exercises {
+				if ex.State == progress.StateAvailable && n < submission.MaxExercises {
+					s.selected[ex.ID] = true
+					n++
+				}
+			}
+		})
 	})
 }
 
@@ -160,7 +170,6 @@ func (s *screenState) check() {
 		return
 	}
 	req := s.Widget().req
-	env := app.ScopeOf(s.Context()).Env()
 	s.audio.Stop()
 	s.playing = ""
 	ch := app.Push(s.Context(), func(m.BuildContext) m.Widget {
@@ -169,7 +178,7 @@ func (s *screenState) check() {
 	s.Go(func(ctx context.Context) {
 		select {
 		case <-ch:
-			s.load(ctx, env, req)
+			s.SetState(s.reload)
 		case <-ctx.Done():
 		}
 	})
@@ -179,11 +188,15 @@ func (s *screenState) check() {
 func (s *screenState) speak(id string) {
 	env := app.ScopeOf(s.Context()).Env()
 	scope := app.ScopeOf(s.Context())
-	s.Go(func(ctx context.Context) {
-		now, err := s.audio.Toggle(ctx, id, func(playing string) {
+	var now string // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		var err error
+		now, err = s.audio.Toggle(ctx, id, func(playing string) {
 			s.SetState(func() { s.playing = playing })
 		})
-		if err != nil && ctx.Err() == nil {
+		return err
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("playing the prompt audio failed", "exercise", id, "err", err)
 			s.SetState(func() {
 				s.playing = ""

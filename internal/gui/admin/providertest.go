@@ -46,11 +46,12 @@ func (s *testDialogState) DidChangeDependencies() {
 	s.started = true
 	cfg, env := s.Widget().cfg, app.ScopeOf(s.Context()).Env()
 	log, version := env.Log, env.Version
-	s.Go(func(ctx context.Context) {
-		res, err := providers.Test(ctx, cfg, version)
-		if ctx.Err() != nil {
-			return
-		}
+	var res providers.TestResult // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		var err error
+		res, err = providers.Test(ctx, cfg, version)
+		return err
+	}, func(err error) {
 		if err != nil || !res.OK {
 			e := err
 			if e == nil {

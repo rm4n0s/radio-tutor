@@ -117,6 +117,8 @@ type config struct {
 	// edit changes the request of the worksheet screen before it is built, for
 	// the tests that need their own OpenNext.
 	edit func(req *student.WorksheetRequest)
+	// logged, when set, keeps the errors the app logs.
+	logged *testutil.ErrorLog
 }
 
 // harness is the app pumped to the worksheet.
@@ -212,6 +214,9 @@ func pump(t *testing.T, c config) *harness {
 			},
 		},
 		Before: func(env *app.Env) {
+			if c.logged != nil {
+				c.logged.Attach(env)
+			}
 			testutil.AddProfile(t, env, "mum", "Mum", profile.RoleAdmin, "parent-secret")
 			testutil.AddProfile(t, env, "mia", "Mia", profile.RoleStudent, studentPassword)
 			install(t, env, fixture(t))

@@ -265,9 +265,10 @@ func (s *flowState) tryAgain() {
 		return
 	}
 	s.SetState(func() { s.phase, s.fail = phaseGrading, nil })
-	s.Go(func(ctx context.Context) {
-		err := s.env.Submission.Retry(ctx, sess.ID)
-		if err == nil || ctx.Err() != nil {
+	s.GoErr(func(ctx context.Context) error {
+		return s.env.Submission.Retry(ctx, sess.ID)
+	}, func(err error) {
+		if err == nil {
 			return
 		}
 		s.env.Log.Error("grading again failed", "id", sess.ID, "err", err)

@@ -58,8 +58,10 @@ func (s *rootState) setLanguage(l i18n.Lang) {
 	}
 	s.SetState(func() { s.lang = l })
 	env := s.Widget().env
-	s.Go(func(ctx context.Context) {
-		if err := env.Settings.SetLanguage(ctx, l); err != nil {
+	s.GoErr(func(ctx context.Context) error {
+		return env.Settings.SetLanguage(ctx, l)
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("saving the language failed", "language", string(l), "err", err)
 		}
 	})

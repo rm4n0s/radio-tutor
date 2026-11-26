@@ -5,13 +5,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rm4n0s/errors"
 	"github.com/rm4n0s/glutter/gluttertest"
 	m "github.com/rm4n0s/glutter/material"
 	"github.com/rm4n0s/radio-tutor/internal/core/progress"
 	"github.com/rm4n0s/radio-tutor/internal/core/settings"
 	"github.com/rm4n0s/radio-tutor/internal/core/storage/storagetest"
 	"github.com/rm4n0s/radio-tutor/internal/gui/app"
+	"github.com/rm4n0s/radio-tutor/internal/gui/testutil"
 )
+
+// shelfFailureRoute is the route of the shelf's failure to load, whole, from the
+// method that called State.GoErr down to the Tag.
+const shelfFailureRoute = "shelfState.reload->StateOf[...].GoErr->StateOf[...].GoErr.func1->shelfState.reload.func1->loadShelf->Store.Load->Store.loadFile->ReadJSON.JSONReadFailed"
 
 const otherID = "org.example.second-2"
 
@@ -125,12 +131,27 @@ func TestShelfOpensTheCassetteAndReloadsOnReturn(t *testing.T) {
 
 func TestShelfLoadFailureIsShown(t *testing.T) {
 	storagetest.SkipOnWindows(t, "a path through a file reports not found, not not-a-folder")
+	var logged testutil.ErrorLog
 	a := pump(t, config{setup: func(t *testing.T, env *app.Env) {
+		logged.Attach(env)
 		twoCassettes(t, env)
 		// A save file the progress store cannot even quarantine: its folder is a file.
 		breakProgressFolder(t, env)
 	}})
 	a.WaitForText(t, "The cassettes could not be shown. Ask a parent.")
+	// The route of the logged error starts at the method that started the work
+	// (State.GoErr hands it off with errors.Async).
+	errs := logged.Errors()
+	if len(errs) == 0 {
+		t.Fatal("the failure was not logged")
+	}
+	appErr, ok := errors.FromError(errs[0])
+	if !ok {
+		t.Fatalf("expected *errors.Error, got %T", errs[0])
+	}
+	if !appErr.HasRoute(shelfFailureRoute) {
+		t.Errorf("unexpected failure path: %s", appErr.Route())
+	}
 }
 
 func TestShelfGreek(t *testing.T) {

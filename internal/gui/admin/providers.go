@@ -147,19 +147,17 @@ func smallStyle() *m.ButtonStyle {
 // runs on the UI thread after a success.
 func (s *providersState) runStore(scope *app.Scope, what string, do func(ctx context.Context) error, done func()) {
 	env := scope.Env()
-	s.Go(func(ctx context.Context) {
-		err := do(ctx)
-		if err != nil && ctx.Err() == nil {
+	s.GoErr(do, func(err error) {
+		if err != nil {
 			env.Log.Error("a provider change failed", "action", what, "err", err)
 		}
 		s.SetState(func() {
-			switch {
-			case err == nil:
-				if done != nil {
-					done()
-				}
-			case ctx.Err() == nil:
+			if err != nil {
 				showMessage(s.Context(), scope.Catalog().Msg(providerError(err)))
+				return
+			}
+			if done != nil {
+				done()
 			}
 		})
 	})

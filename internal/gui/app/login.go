@@ -56,8 +56,12 @@ func (s *loginState) submit() {
 	p, password := *s.selected, s.password.Text()
 	s.SetState(func() { s.busy, s.err = true, nil })
 	store, log := scope.Env().Profiles, scope.Env().Log
-	s.Go(func(context.Context) {
-		got, err := store.Login(p.Username, password)
+	var got profile.Profile // fn assigns it, done reads it
+	s.GoErr(func(context.Context) error {
+		var err error
+		got, err = store.Login(p.Username, password)
+		return err
+	}, func(err error) {
 		if err != nil {
 			msg := errorMessage(err, p.Role == profile.RoleAdmin)
 			if msg.Key != "login.wrong" && msg.Key != "login.throttled" {

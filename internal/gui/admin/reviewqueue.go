@@ -148,10 +148,15 @@ func (s *reviewQueueState) DidChangeDependencies() {
 // reload reads the queue on a goroutine.
 func (s *reviewQueueState) reload() {
 	env := app.ScopeOf(s.Context()).Env()
-	s.Go(func(ctx context.Context) {
-		gen := s.generation.Add(1)
-		items, err := scanQueue(ctx, env)
-		if err != nil && ctx.Err() == nil {
+	var gen int64
+	var items []waitingItem // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		var err error
+		items, err = scanQueue(ctx, env)
+		return err
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("reading the review queue failed", "err", err)
 		}
 		s.SetState(func() {

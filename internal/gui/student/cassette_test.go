@@ -5,11 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rm4n0s/errors"
 	"github.com/rm4n0s/glutter/gluttertest"
 	m "github.com/rm4n0s/glutter/material"
 	"github.com/rm4n0s/radio-tutor/internal/core/cassette"
 	"github.com/rm4n0s/radio-tutor/internal/core/progress"
 	"github.com/rm4n0s/radio-tutor/internal/gui/app"
+	"github.com/rm4n0s/radio-tutor/internal/gui/testutil"
 )
 
 const (
@@ -457,13 +459,31 @@ func TestCassetteScreenMergesAnOlderSaveFile(t *testing.T) {
 }
 
 func TestCassetteScreenFailsKindly(t *testing.T) {
-	a := pump(t, config{size: size(tallWindow), setup: install1(nil)})
+	var logged testutil.ErrorLog
+	setup := install1(nil)
+	a := pump(t, config{size: size(tallWindow), setup: func(t *testing.T, env *app.Env) {
+		logged.Attach(env)
+		setup(t, env)
+	}})
 	waitShelf(t, a)
 	removeLessons(t, a.Env, fractionsID)
 	a.TapKey(KeyCardPrefix + fractionsID)
 	a.WaitForText(t, "This cassette could not be opened. Ask a parent.")
 	if a.HasKey(KeyContinue) {
 		t.Error("the Continue button is shown for a cassette that cannot be opened")
+	}
+	// The route of the logged error starts at the method that started the work
+	// (State.GoErr hands it off with errors.Async).
+	errs := logged.Errors()
+	if len(errs) == 0 {
+		t.Fatal("the failure was not logged")
+	}
+	appErr, ok := errors.FromError(errs[len(errs)-1])
+	if !ok {
+		t.Fatalf("expected *errors.Error, got %T", errs[len(errs)-1])
+	}
+	if !appErr.HasRoute("cassetteState.reload->StateOf[...].GoErr->StateOf[...].GoErr.func1->cassetteState.reload.func1->loadCassette.StudentCassetteInvalid") {
+		t.Errorf("unexpected failure path: %s", appErr.Route())
 	}
 }
 

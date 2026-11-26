@@ -160,19 +160,18 @@ func (s *studentsState) delete(scope *app.Scope, p profile.Profile) {
 		if !yes {
 			return
 		}
-		s.Go(func(ctx context.Context) {
-			err := deleteStudent(ctx, env, p.Username)
-			if err != nil && ctx.Err() == nil {
+		s.GoErr(func(ctx context.Context) error {
+			return deleteStudent(ctx, env, p.Username)
+		}, func(err error) {
+			if err != nil {
 				env.Log.Error("deleting a profile failed", "username", p.Username, "err", err)
 			}
 			s.SetState(func() {
-				switch {
-				case err == nil:
+				if err == nil {
 					showMessage(s.Context(), scope.T("admin.students.deleted", "name", p.DisplayName))
-				case ctx.Err() != nil:
-				default:
-					showMessage(s.Context(), scope.Catalog().Msg(deleteMessage(err)))
+					return
 				}
+				showMessage(s.Context(), scope.Catalog().Msg(deleteMessage(err)))
 			})
 		})
 	})

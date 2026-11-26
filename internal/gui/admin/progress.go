@@ -70,24 +70,29 @@ func (s *progressState) DidChangeDependencies() {
 		return
 	}
 	s.started = true
-	env := app.ScopeOf(s.Context()).Env()
-	s.Go(func(ctx context.Context) { s.load(ctx, env) })
+	s.reload()
 }
 
-// load counts the exercises that wait, for the badges; it runs on a goroutine.
-func (s *progressState) load(ctx context.Context, env *app.Env) {
-	gen := s.generation.Add(1)
-	counts, err := scanWaiting(ctx, env, nil)
-	if err != nil {
-		if ctx.Err() == nil {
+// reload counts the exercises that wait, for the badges, on a goroutine.
+func (s *progressState) reload() {
+	env := app.ScopeOf(s.Context()).Env()
+	var gen int64
+	var counts waitingCounts // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		var err error
+		counts, err = scanWaiting(ctx, env, nil)
+		return err
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("counting the exercises to review failed", "err", err)
+			return
 		}
-		return
-	}
-	s.SetState(func() {
-		if s.generation.Load() == gen {
-			s.waiting = counts
-		}
+		s.SetState(func() {
+			if s.generation.Load() == gen {
+				s.waiting = counts
+			}
+		})
 	})
 }
 
@@ -97,7 +102,7 @@ func (s *progressState) Build(bc m.BuildContext) m.Widget {
 	var children []m.Widget
 	if n := s.waiting.total(); n > 0 {
 		children = append(children, m.NewAlign(m.NewFilledButtonIcon(func() {
-			openScreen(s, bc, func(m.BuildContext) m.Widget { return NewReviewQueue() }, func(ctx context.Context) { s.load(ctx, env) })
+			openScreen(s, bc, func(m.BuildContext) m.Widget { return NewReviewQueue() }, s.reload)
 		}, m.NewText(scope.T("admin.review.open", "n", itoa(n))), m.FilledButtonIconOpts{
 			Icon: m.NewIcon(m.Icons.Flag()), Key: m.NewValueKey(KeyOpenReview), Style: bigAction(),
 		}), m.AlignOpts{Alignment: m.AlignmentCenterLeft}), gap(app.Gap))
@@ -128,7 +133,7 @@ func (s *progressState) row(bc m.BuildContext, scope *app.Scope, env *app.Env, p
 	}
 	trailing = append(trailing, hgap(8), m.NewIcon(m.Icons.ChevronRight()))
 	open := func() {
-		openScreen(s, bc, func(m.BuildContext) m.Widget { return newProgressStudent(p) }, func(ctx context.Context) { s.load(ctx, env) })
+		openScreen(s, bc, func(m.BuildContext) m.Widget { return newProgressStudent(p) }, s.reload)
 	}
 	return m.NewCard(m.NewInkWell(m.NewPadding(m.NewEdgeInsetsAll(16), m.NewRow([]m.Widget{
 		m.NewExpanded(m.NewColumn(lines, m.ColumnOpts{CrossAxisAlignment: m.CrossAxisAlignmentStart})),
@@ -150,16 +155,14 @@ func waitingBadge(bc m.BuildContext, scope *app.Scope, n int) m.Widget {
 	}, m.RowOpts{MainAxisSize: m.MainAxisSizeMin})
 }
 
-// openScreen pushes a screen and runs then when it closes. then runs on a
-// goroutine started by the host, not on the UI thread: it may do I/O, but it
-// reaches the state (Context, Widget, Go, ScopeOf, a dialog or a message, any
-// field) only inside SetState.
-func openScreen(host dialogHost, bc m.BuildContext, build m.WidgetBuilder, then func(ctx context.Context)) {
+// openScreen pushes a screen and runs then when it closes. then runs on the UI
+// thread, inside SetState, so it can start work with GoErr.
+func openScreen(host dialogHost, bc m.BuildContext, build m.WidgetBuilder, then func()) {
 	ch := app.Push(bc, build)
 	host.Go(func(ctx context.Context) {
 		select {
 		case <-ch:
-			then(ctx)
+			host.SetState(then)
 		case <-ctx.Done():
 		}
 	})
@@ -193,26 +196,32 @@ func (s *progressStudentState) DidChangeDependencies() {
 		return
 	}
 	s.started = true
-	env := app.ScopeOf(s.Context()).Env()
-	username := s.Widget().person.Username
-	s.Go(func(ctx context.Context) { s.load(ctx, env, username) })
+	s.reload()
 }
 
-// load lists the cassettes of the person on a goroutine.
-func (s *progressStudentState) load(ctx context.Context, env *app.Env, username string) {
-	gen := s.generation.Add(1)
-	counts, err := scanWaiting(ctx, env, []string{username})
-	var entries []cassetteEntry
-	if err == nil {
-		entries, err = listEntries(ctx, env, username, counts[username])
-	}
-	if err != nil && ctx.Err() == nil {
-		env.Log.Error("listing the cassettes of a student failed", "username", username, "err", err)
-	}
-	s.SetState(func() {
-		if s.generation.Load() == gen {
-			s.entries, s.loaded, s.failed = entries, true, err != nil
+// reload lists the cassettes of the person on a goroutine.
+func (s *progressStudentState) reload() {
+	env := app.ScopeOf(s.Context()).Env()
+	username := s.Widget().person.Username
+	var gen int64
+	var entries []cassetteEntry // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		counts, err := scanWaiting(ctx, env, []string{username})
+		entries = nil
+		if err == nil {
+			entries, err = listEntries(ctx, env, username, counts[username])
 		}
+		return err
+	}, func(err error) {
+		if err != nil {
+			env.Log.Error("listing the cassettes of a student failed", "username", username, "err", err)
+		}
+		s.SetState(func() {
+			if s.generation.Load() == gen {
+				s.entries, s.loaded, s.failed = entries, true, err != nil
+			}
+		})
 	})
 }
 
@@ -244,7 +253,6 @@ func (s *progressStudentState) Build(bc m.BuildContext) m.Widget {
 
 // row is the card of one cassette.
 func (s *progressStudentState) row(bc m.BuildContext, scope *app.Scope, e cassetteEntry) m.Widget {
-	env := scope.Env()
 	lines := []m.Widget{bold(bc, e.Title), gap(2), muted(bc, e.ID)}
 	var trailing []m.Widget
 	switch {
@@ -256,7 +264,7 @@ func (s *progressStudentState) row(bc m.BuildContext, scope *app.Scope, e casset
 	trailing = append(trailing, m.NewIcon(m.Icons.ChevronRight()))
 	person := s.Widget().person
 	open := func() {
-		openScreen(s, bc, func(m.BuildContext) m.Widget { return newCassettePage(person, e.ID) }, func(ctx context.Context) { s.load(ctx, env, person.Username) })
+		openScreen(s, bc, func(m.BuildContext) m.Widget { return newCassettePage(person, e.ID) }, s.reload)
 	}
 	return m.NewCard(m.NewInkWell(m.NewPadding(m.NewEdgeInsetsAll(16), m.NewRow([]m.Widget{
 		m.NewIcon(m.Icons.MenuBook(), m.IconOpts{Size: m.Some(32.0)}),
@@ -281,16 +289,16 @@ func (s *progressStudentState) deletePhotos(scope *app.Scope) {
 		if !yes {
 			return
 		}
-		s.Go(func(ctx context.Context) {
-			err := deleteStudentPhotos(ctx, env, p.Username)
-			if err != nil && ctx.Err() == nil {
+		s.GoErr(func(ctx context.Context) error {
+			return deleteStudentPhotos(ctx, env, p.Username)
+		}, func(err error) {
+			if err != nil {
 				env.Log.Error("deleting the photos of a student failed", "username", p.Username, "err", err)
 			}
 			s.SetState(func() {
-				switch {
-				case err == nil:
+				if err == nil {
 					showMessage(s.Context(), scope.T("admin.progress.photos_deleted"))
-				case ctx.Err() == nil:
+				} else {
 					showMessage(s.Context(), scope.Catalog().Msg(errMessage(err)))
 				}
 			})

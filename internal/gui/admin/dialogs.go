@@ -14,6 +14,7 @@ import (
 type dialogHost interface {
 	Context() m.BuildContext
 	Go(fn func(ctx context.Context))
+	GoErr(fn func(ctx context.Context) error, done func(err error))
 	SetState(fn func())
 }
 
@@ -111,8 +112,9 @@ func (s *formDialogState) submit() {
 	}
 	log := app.ScopeOf(s.Context()).Env().Log
 	s.SetState(func() { s.busy, s.err = true, nil })
-	s.Go(func(ctx context.Context) {
-		err := spec.submit(ctx, v)
+	s.GoErr(func(ctx context.Context) error {
+		return spec.submit(ctx, v)
+	}, func(err error) {
 		s.SetState(func() {
 			s.busy = false
 			if err != nil {

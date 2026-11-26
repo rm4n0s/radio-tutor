@@ -52,10 +52,15 @@ func (s *cassettePageState) DidChangeDependencies() {
 func (s *cassettePageState) reload() {
 	env := app.ScopeOf(s.Context()).Env()
 	w := s.Widget()
-	s.Go(func(ctx context.Context) {
-		gen := s.generation.Add(1)
-		d, err := loadReview(ctx, env, w.person.Username, w.cassetteID)
-		if err != nil && ctx.Err() == nil {
+	var gen int64
+	var d *reviewData // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		var err error
+		d, err = loadReview(ctx, env, w.person.Username, w.cassetteID)
+		return err
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("reading the progress failed", "username", w.person.Username, "cassette", w.cassetteID, "err", err)
 		}
 		s.SetState(func() {
@@ -82,13 +87,14 @@ func (s *cassettePageState) act(scope *app.Scope) func(progress.Override) {
 func runOverride(host dialogHost, scope *app.Scope, data *reviewData, username string, o progress.Override, done func()) {
 	env := scope.Env()
 	o.By, o.At = scope.Session().Username, time.Now()
-	host.Go(func(ctx context.Context) {
-		err := applyOverride(ctx, env, data.Cassette, username, o)
-		if err != nil && ctx.Err() == nil {
+	host.GoErr(func(ctx context.Context) error {
+		return applyOverride(ctx, env, data.Cassette, username, o)
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("an override failed", "username", username, "cassette", data.ID, "action", string(o.Action), "err", err)
 		}
 		host.SetState(func() {
-			if err != nil && ctx.Err() == nil {
+			if err != nil {
 				showMessage(host.Context(), scope.Catalog().Msg(errMessage(err)))
 			}
 			done()
@@ -254,13 +260,14 @@ func (s *cassettePageState) saveSettings(scope *app.Scope, change func(*progress
 	env := scope.Env()
 	w := s.Widget()
 	s.SetState(func() { change(&s.data.Progress.Settings) })
-	s.Go(func(ctx context.Context) {
-		err := setSettings(ctx, env, w.person.Username, w.cassetteID, change)
-		if err != nil && ctx.Err() == nil {
+	s.GoErr(func(ctx context.Context) error {
+		return setSettings(ctx, env, w.person.Username, w.cassetteID, change)
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("saving the switches failed", "username", w.person.Username, "cassette", w.cassetteID, "err", err)
 		}
 		s.SetState(func() {
-			if err != nil && ctx.Err() == nil {
+			if err != nil {
 				showMessage(s.Context(), scope.Catalog().Msg(errMessage(err)))
 			}
 			s.reload()
@@ -285,16 +292,16 @@ func (s *cassettePageState) confirmReset(scope *app.Scope) func() {
 				return
 			}
 			by := scope.Session().Username
-			s.Go(func(ctx context.Context) {
-				err := resetAll(ctx, env, w.person.Username, w.cassetteID, by, time.Now(), a.deletePhotos)
-				if err != nil && ctx.Err() == nil {
+			s.GoErr(func(ctx context.Context) error {
+				return resetAll(ctx, env, w.person.Username, w.cassetteID, by, time.Now(), a.deletePhotos)
+			}, func(err error) {
+				if err != nil {
 					env.Log.Error("resetting the progress failed", "username", w.person.Username, "cassette", w.cassetteID, "err", err)
 				}
 				s.SetState(func() {
-					switch {
-					case err == nil:
+					if err == nil {
 						showMessage(s.Context(), scope.T("admin.progress.reset_all_done"))
-					case ctx.Err() == nil:
+					} else {
 						showMessage(s.Context(), scope.Catalog().Msg(errMessage(err)))
 					}
 					s.reload()

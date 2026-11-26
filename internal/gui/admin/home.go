@@ -52,36 +52,36 @@ func (s *homeState) DidChangeDependencies() {
 	s.reload()
 }
 
-// reload counts the exercises that wait for review on a goroutine.
+// reload counts the exercises that wait for review on a goroutine and shows the
+// number. After the first count of a login that found exercises waiting, it
+// opens the notice (SPEC §12.1).
 func (s *homeState) reload() {
 	env := app.ScopeOf(s.Context()).Env()
-	s.Go(func(ctx context.Context) { s.load(ctx, env) })
-}
-
-// load counts and shows the number; it runs on a goroutine. After the first
-// count of a login that found exercises waiting, it opens the notice (SPEC
-// §12.1).
-func (s *homeState) load(ctx context.Context, env *app.Env) {
-	gen := s.generation.Add(1)
-	items, err := scanQueue(ctx, env)
-	if err != nil {
-		if ctx.Err() == nil {
+	var gen int64
+	var items []waitingItem // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		var err error
+		items, err = scanQueue(ctx, env)
+		return err
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("counting the exercises to review failed", "err", err)
-		}
-		return
-	}
-	s.SetState(func() {
-		if s.generation.Load() != gen {
 			return
 		}
-		s.reviews = len(items)
-		if s.noticed {
-			return
-		}
-		s.noticed = true
-		if len(items) > 0 {
-			s.notify(items)
-		}
+		s.SetState(func() {
+			if s.generation.Load() != gen {
+				return
+			}
+			s.reviews = len(items)
+			if s.noticed {
+				return
+			}
+			s.noticed = true
+			if len(items) > 0 {
+				s.notify(items)
+			}
+		})
 	})
 }
 
@@ -97,12 +97,11 @@ func (s *homeState) notify(items []waitingItem) {
 
 // open pushes a screen and counts again when it closes.
 func (s *homeState) open(bc m.BuildContext, build m.WidgetBuilder) {
-	env := app.ScopeOf(bc).Env()
 	ch := app.Push(bc, build)
 	s.Go(func(ctx context.Context) {
 		select {
 		case <-ch:
-			s.load(ctx, env)
+			s.SetState(s.reload)
 		case <-ctx.Done():
 		}
 	})

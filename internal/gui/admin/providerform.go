@@ -81,19 +81,18 @@ func (s *providerFormState) save() {
 		Kind: s.kind, TimeoutSeconds: timeout, StructuredOutput: s.mode,
 	}
 	s.SetState(func() { s.busy, s.err = true, nil })
-	s.Go(func(ctx context.Context) {
-		var err error
+	s.GoErr(func(ctx context.Context) error {
 		if w.original == "" {
-			err = env.Providers.Add(ctx, cfg)
-		} else {
-			if strings.TrimSpace(cfg.APIKey) == "" {
-				if old, ok := env.Providers.Get(w.original); ok {
-					cfg.APIKey = old.APIKey
-				}
-			}
-			err = env.Providers.Update(ctx, w.original, cfg)
+			return env.Providers.Add(ctx, cfg)
 		}
-		if err != nil && ctx.Err() == nil {
+		if strings.TrimSpace(cfg.APIKey) == "" {
+			if old, ok := env.Providers.Get(w.original); ok {
+				cfg.APIKey = old.APIKey
+			}
+		}
+		return env.Providers.Update(ctx, w.original, cfg)
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("saving a provider failed", "name", cfg.Name, "err", err)
 		}
 		s.SetState(func() {

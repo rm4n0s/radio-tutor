@@ -50,23 +50,35 @@ func (s *cassetteState) DidChangeDependencies() {
 		return
 	}
 	s.started = true
-	env, w := app.ScopeOf(s.Context()).Env(), s.Widget()
-	s.Go(func(ctx context.Context) { s.load(ctx, env, w.username, w.id) })
+	s.reload(nil)
 }
 
-// load opens the cassette and shows it; it runs on a goroutine, so it never
-// reads a widget.
-func (s *cassetteState) load(ctx context.Context, env *app.Env, username, id string) {
-	gen := s.generation.Add(1)
-	v, err := loadCassette(ctx, env, username, id)
-	if err != nil && ctx.Err() == nil {
-		env.Log.Error("opening a cassette failed", "username", username, "cassette", id, "err", err)
-	}
-	s.SetState(func() {
-		if s.generation.Load() != gen {
-			return
+// reload opens the cassette on a goroutine and shows it; then, if it is not
+// nil, runs on the UI thread after the cassette is shown. It runs on the UI
+// thread: the goroutine gets what it needs from the widgets as arguments, and
+// never reads a widget.
+func (s *cassetteState) reload(then func()) {
+	env, w := app.ScopeOf(s.Context()).Env(), s.Widget()
+	var gen int64
+	var v *view // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		var err error
+		v, err = loadCassette(ctx, env, w.username, w.id)
+		return err
+	}, func(err error) {
+		if err != nil {
+			env.Log.Error("opening a cassette failed", "username", w.username, "cassette", w.id, "err", err)
 		}
-		s.view, s.failed = v, err != nil
+		s.SetState(func() {
+			if s.generation.Load() != gen {
+				return
+			}
+			s.view, s.failed = v, err != nil
+		})
+		if then != nil {
+			s.SetState(then)
+		}
 	})
 }
 
@@ -294,25 +306,29 @@ func (s *cassetteState) open(bc m.BuildContext, v *view, it cassette.Item) {
 	}
 	env := scope.Env()
 	ch := app.Push(bc, builder)
-	s.Go(func(ctx context.Context) {
-		err := env.Progress.Update(ctx, w.username, w.id, func(p *progress.Progress) error {
+	s.GoErr(func(ctx context.Context) error {
+		return env.Progress.Update(ctx, w.username, w.id, func(p *progress.Progress) error {
 			return progress.SetLastItem(v.Cassette, p, it.ID)
 		})
-		if err != nil && !isBrokenFile(err) && ctx.Err() == nil {
+	}, func(err error) {
+		if err != nil && !isBrokenFile(err) {
 			env.Log.Error("saving the last item failed", "username", w.username, "cassette", w.id, "err", err)
 		}
-		select {
-		case res := <-ch:
-			s.load(ctx, env, w.username, w.id)
-			if after, ok := res.(openAfter); ok {
+		// Then wait for the screen to close: the progress may have changed.
+		s.Go(func(ctx context.Context) {
+			select {
+			case res := <-ch:
+				after, ok := res.(openAfter)
 				s.SetState(func() {
-					if s.view != nil {
-						s.open(s.Context(), s.view, after.item)
-					}
+					s.reload(func() {
+						if ok && s.view != nil {
+							s.open(s.Context(), s.view, after.item)
+						}
+					})
 				})
+			case <-ctx.Done():
 			}
-		case <-ctx.Done():
-		}
+		})
 	})
 }
 

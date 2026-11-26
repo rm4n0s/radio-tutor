@@ -61,33 +61,33 @@ func (s *shelfState) DidChangeDependencies() {
 	s.reload()
 }
 
-// reload reads the shelf again on a goroutine. It runs on the UI thread: the
-// goroutine gets what it needs from the widgets as arguments.
+// reload reads the shelf again on a goroutine and shows it. It runs on the UI
+// thread: the goroutine gets what it needs from the widgets as arguments, and
+// never reads a widget.
 func (s *shelfState) reload() {
 	env, username := app.ScopeOf(s.Context()).Env(), s.Widget().username
-	s.Go(func(ctx context.Context) { s.load(ctx, env, username) })
-}
-
-// load reads the shelf and shows it; it runs on a goroutine, so it never reads
-// a widget.
-func (s *shelfState) load(ctx context.Context, env *app.Env, username string) {
-	gen := s.generation.Add(1)
-	cards, err := loadShelf(ctx, env, username)
-	if err != nil {
-		if ctx.Err() == nil {
+	var gen int64
+	var cards []card // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		gen = s.generation.Add(1)
+		var err error
+		cards, err = loadShelf(ctx, env, username)
+		return err
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("loading the shelf failed", "username", username, "err", err)
+			s.SetState(func() {
+				if s.generation.Load() == gen {
+					s.loaded, s.loadFailed, s.cards = true, true, nil
+				}
+			})
+			return
 		}
 		s.SetState(func() {
 			if s.generation.Load() == gen {
-				s.loaded, s.loadFailed, s.cards = true, true, nil
+				s.loaded, s.loadFailed, s.cards = true, false, cards
 			}
 		})
-		return
-	}
-	s.SetState(func() {
-		if s.generation.Load() == gen {
-			s.loaded, s.loadFailed, s.cards = true, false, cards
-		}
 	})
 }
 
@@ -151,7 +151,7 @@ func (s *shelfState) card(bc m.BuildContext, scope *app.Scope, c card) m.Widget 
 		gap(4),
 		m.NewText(scope.T("student.progress", "done", itoa(c.Done), "total", itoa(c.Total)), m.TextOpts{Style: theme.TextTheme.BodySmall}),
 	}, m.ColumnOpts{CrossAxisAlignment: m.CrossAxisAlignmentStart}))
-	w, env := s.Widget(), scope.Env()
+	w := s.Widget()
 	open := func() {
 		ch := app.Push(bc, func(m.BuildContext) m.Widget { return NewCassette(w.username, c.ID, w.screens) })
 		// The student may have made progress: read the shelf again when the
@@ -159,7 +159,7 @@ func (s *shelfState) card(bc m.BuildContext, scope *app.Scope, c card) m.Widget 
 		s.Go(func(ctx context.Context) {
 			select {
 			case <-ch:
-				s.load(ctx, env, w.username)
+				s.SetState(s.reload)
 			case <-ctx.Done():
 			}
 		})

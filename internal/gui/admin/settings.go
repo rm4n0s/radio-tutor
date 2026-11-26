@@ -76,9 +76,10 @@ func (s *settingsState) DidChangeDependencies() {
 // save changes the settings in the background and shows a failure.
 func (s *settingsState) save(change func(*settings.Settings)) {
 	env, scope := app.ScopeOf(s.Context()).Env(), app.ScopeOf(s.Context())
-	s.Go(func(ctx context.Context) {
-		err := env.Settings.Update(ctx, change)
-		if err != nil && ctx.Err() == nil {
+	s.GoErr(func(ctx context.Context) error {
+		return env.Settings.Update(ctx, change)
+	}, func(err error) {
+		if err != nil {
 			env.Log.Error("saving the settings failed", "err", err)
 		}
 		s.SetState(func() {

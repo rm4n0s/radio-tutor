@@ -1,6 +1,8 @@
 package worksheet
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,7 +12,9 @@ import (
 	"github.com/rm4n0s/radio-tutor/internal/core/grading"
 	"github.com/rm4n0s/radio-tutor/internal/core/grading/fake"
 	"github.com/rm4n0s/radio-tutor/internal/core/progress"
+	"github.com/rm4n0s/radio-tutor/internal/core/storage/storagetest"
 	"github.com/rm4n0s/radio-tutor/internal/core/submission"
+	"github.com/rm4n0s/radio-tutor/internal/gui/testutil"
 )
 
 // goodReply grades the shade exercise correct and the name exercise partial.
@@ -156,6 +160,46 @@ func TestRetryAfterAFailure(t *testing.T) {
 		t.Error("the retry did not pass the exercise")
 	}
 }
+
+func TestTryAgainThatCannotSaveShowsTheFailureWithItsWholeRoute(t *testing.T) {
+	storagetest.SkipOnWindows(t, "a path through a file reports not found, not not-a-folder")
+	var logged testutil.ErrorLog
+	h := pump(t, config{logged: &logged})
+	h.provider.use(fake.New("fake", fake.Fail(errors.New("OpenAINetwork", "the server cannot be reached")), goodReply()))
+	h.check()
+	if status := upload(t, h.url()); status != 200 {
+		t.Fatalf("upload status %d", status)
+	}
+	h.waitKey(KeyFailure)
+	// The save file cannot be written any more: its folder becomes a file.
+	dir := filepath.Join(h.Env.Paths.ProgressDir(), "mia")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.tap(KeyRetry)
+	// The route of the logged error starts at the method that started the work
+	// (State.GoErr hands it off with errors.Async).
+	var got *errors.Error
+	h.whileBusy("the failure of Try again in the log", func() bool {
+		for _, err := range logged.Errors() {
+			if appErr, ok := errors.FromError(err); ok && appErr.HasRoute("flowState.tryAgain->") {
+				got = appErr
+				return true
+			}
+		}
+		return false
+	})
+	if !got.HasRoute(tryAgainRoute) {
+		t.Errorf("unexpected failure path: %s", got.Route())
+	}
+}
+
+// tryAgainRoute is the route of the error of a Try again that cannot save, whole,
+// from the method that called State.GoErr down to the Tag.
+const tryAgainRoute = "flowState.tryAgain->StateOf[...].GoErr->StateOf[...].GoErr.func1->flowState.tryAgain.func2->Service.Retry->Session.retry->Session.persist->Store.Update->Store.loadFile->ReadJSON.JSONReadFailed"
 
 func TestNoProviderAsksAParent(t *testing.T) {
 	h := pump(t, config{noProvider: true})

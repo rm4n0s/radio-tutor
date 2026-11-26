@@ -55,8 +55,12 @@ func (s *firstRunState) submit() {
 	}
 	s.SetState(func() { s.busy, s.err = true, nil })
 	store, log := scope.Env().Profiles, scope.Env().Log
-	s.Go(func(ctx context.Context) {
-		p, err := store.Create(ctx, username, display, profile.RoleAdmin, password)
+	var p profile.Profile // fn assigns it, done reads it
+	s.GoErr(func(ctx context.Context) error {
+		var err error
+		p, err = store.Create(ctx, username, display, profile.RoleAdmin, password)
+		return err
+	}, func(err error) {
 		if err != nil {
 			msg := errorMessage(err, true)
 			log.Error("creating the first admin failed", "err", err)
