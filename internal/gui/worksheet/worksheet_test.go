@@ -2,15 +2,19 @@ package worksheet
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/rm4n0s/errors"
+	"github.com/rm4n0s/glutter/foundation"
 	"github.com/rm4n0s/glutter/gluttertest"
 	m "github.com/rm4n0s/glutter/material"
 	"github.com/rm4n0s/radio-tutor/internal/core/audio"
 	"github.com/rm4n0s/radio-tutor/internal/core/progress"
 	"github.com/rm4n0s/radio-tutor/internal/core/settings"
 	"github.com/rm4n0s/radio-tutor/internal/gui/student"
+	"github.com/rm4n0s/radio-tutor/internal/gui/testutil"
 )
 
 const bannerText = "Solve the exercises on paper. Write the number of each exercise next to its solution."
@@ -144,6 +148,114 @@ func TestPromptAudioFailureIsShown(t *testing.T) {
 	h.tap(KeySpeakerPrefix + exShade)
 	h.whileBusy("the message", func() bool { return h.has("The sound could not be played.") })
 }
+
+// TestPromptAudioOfAClosedScreen starts the prompt audio, closes the screen while
+// the sink opens, and lets the work end afterwards: with a real failure, Glutter
+// reports it once as GoErrUndelivered (nobody is left to show it) and the app's
+// log, which is Glutter's default reporter, keeps the failure with its tag and
+// route; with the cancellation of the screen's context, nothing is reported.
+func TestPromptAudioOfAClosedScreen(t *testing.T) {
+	tests := []struct {
+		name string
+		// open is the sink factory: it ends when ended is closed (a real failure
+		// of the device) or when the context of the screen ends.
+		open       func(ctx context.Context, ended <-chan struct{}) (audio.Sink, error)
+		wantReport bool
+	}{
+		{"a real failure is reported", func(_ context.Context, ended <-chan struct{}) (audio.Sink, error) {
+			<-ended // ignores the context, as work that has no cancellation does
+			return nil, errors.New("TestSinkUnavailable", "the sound device is gone")
+		}, true},
+		{"the cancellation of the screen is not reported", func(ctx context.Context, _ <-chan struct{}) (audio.Sink, error) {
+			<-ctx.Done()
+			return nil, errors.NewErr("TestSinkCanceled", ctx.Err())
+		}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logged testutil.ErrorLog
+			started, ended, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			h := pump(t, config{logged: &logged, sink: func(ctx context.Context) (audio.Sink, error) {
+				close(started)
+				defer close(returned)
+				return tt.open(ctx, ended)
+			}})
+			h.tap(KeySpeakerPrefix + exShade)
+			select {
+			case <-started:
+			case <-time.After(waitLimit):
+				t.Fatal("the sink factory was not called")
+			}
+			h.PopRoute() // the worksheet screen closes while its work runs
+			h.PumpAndSettle()
+			close(ended)
+			select {
+			case <-returned:
+			case <-time.After(waitLimit):
+				t.Fatal("the sink factory did not return")
+			}
+			// The report, if any, is handed to the UI thread: give it time to arrive.
+			var reported []error
+			for deadline := time.Now().Add(reportWait); time.Now().Before(deadline) && len(reported) == 0; {
+				h.FlushPosted()
+				h.Pump(20 * time.Millisecond)
+				reported = append(reported, h.TakeErrors()...)
+				time.Sleep(2 * time.Millisecond)
+			}
+			if !tt.wantReport {
+				if len(reported) != 0 {
+					t.Fatalf("the cancellation of the screen was reported: %v", reported)
+				}
+				return
+			}
+			if len(reported) != 1 {
+				t.Fatalf("reported %d errors, want 1: %v", len(reported), reported)
+			}
+			report, ok := errors.FromError(reported[0])
+			if !ok || report.Tag != m.TagGoErrUndelivered {
+				t.Fatalf("reported %v, want the tag %s", reported[0], m.TagGoErrUndelivered)
+			}
+			if foundation.IsRecoveredPanic(report) {
+				t.Error("the report is a recovered panic, so the app would treat it as a crash")
+			}
+			if got := report.Metadata["reason"]; got != "disposed" {
+				t.Errorf("reason = %v, want disposed", got)
+			}
+			all := errors.All(report)
+			if len(all) < 2 {
+				t.Fatalf("errors.All has %d errors, want the report and the failure", len(all))
+			}
+			if all[1].Tag != "TestSinkUnavailable" || !all[1].HasRoute(promptAudioRoute) {
+				t.Errorf("the failure is %s, route %s, want the route %s", all[1].Tag, all[1].Route(), promptAudioRoute)
+			}
+			// The app gives Glutter no reporter of its own (see windowOpts), so
+			// Glutter's default logs the report through the app's log.
+			m.DefaultErrorReporter(h.Env.Log)(report)
+			entries := logged.Errors()
+			if len(entries) != 1 {
+				t.Fatalf("the app logged %d errors, want 1: %v", len(entries), entries)
+			}
+			logReport, ok := errors.FromError(entries[0])
+			if !ok || logReport.Tag != m.TagGoErrUndelivered {
+				t.Fatalf("the app logged %v, want the report", entries[0])
+			}
+			if got := logReport.Metadata["originalTag"]; got != "TestSinkUnavailable" {
+				t.Errorf("the log has originalTag %v, want TestSinkUnavailable", got)
+			}
+			if got, _ := logReport.Metadata["originalRoute"].(string); !strings.Contains(got, promptAudioRoute) {
+				t.Errorf("the log has originalRoute %q, want it to contain %s", got, promptAudioRoute)
+			}
+		})
+	}
+}
+
+// reportWait is how long the test of a closed screen waits for a report, which
+// it expects not to come in one of its cases.
+const reportWait = 300 * time.Millisecond
+
+// promptAudioRoute is the route of the error of the sink factory, from the
+// method that called State.GoErr down to the Tag.
+const promptAudioRoute = "screenState.speak->StateOf[...].GoErr->StateOf[...].GoErr.func1->screenState.speak.func1->promptAudio.Toggle->TestPromptAudioOfAClosedScreen.func3.1->TestPromptAudioOfAClosedScreen.func1.TestSinkUnavailable"
 
 func TestTooManyExercisesIsRefused(t *testing.T) {
 	// The limit of one submission is 10 and a worksheet may have more exercises;
