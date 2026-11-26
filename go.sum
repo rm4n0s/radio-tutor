@@ -10,8 +10,8 @@ github.com/jfreymuth/oggvorbis v1.0.5 h1:u+Ck+R0eLSRhgq8WTmffYnrVtSztJcYrl588DM4
 github.com/jfreymuth/oggvorbis v1.0.5/go.mod h1:1U4pqWmghcoVsCJJ4fRBKv9peUJMBHixthRlBeD6uII=
 github.com/jfreymuth/vorbis v1.0.2 h1:m1xH6+ZI4thH927pgKD8JOH4eaGRm18rEE9/0WKjvNE=
 github.com/jfreymuth/vorbis v1.0.2/go.mod h1:DoftRo4AznKnShRl1GxiTFCseHr4zR9BN3TWXyuzrqQ=
-github.com/rm4n0s/errors v0.2.0 h1:IM8Ug6x0ylxcWaH1P0vl79qiTM6pJb3DTe+9lBT83+0=
-github.com/rm4n0s/errors v0.2.0/go.mod h1:i/xNeA3IMMgyVwttn7tC4nny2Vqgff18R0rKevqSx8E=
+github.com/rm4n0s/errors v0.3.0 h1:LY+wEbKtJlTNbWmmHooDz7cBvwHgVA/OR+S8N7M0QQY=
+github.com/rm4n0s/errors v0.3.0/go.mod h1:i/xNeA3IMMgyVwttn7tC4nny2Vqgff18R0rKevqSx8E=
 github.com/rm4n0s/glutter v1.17.8 h1:6Ym3Njhi5VoQaQNT1NVF7Xg5NUwNAP7SpJXxmSry1F8=
 github.com/rm4n0s/glutter v1.17.8/go.mod h1:Gm2Gr6JJ9ONONzcE5+mG09gxXkPj6FbbFrvNaK9Tli0=
 golang.org/x/image v0.47.0 h1:za/8gVz++PPZqmZJBNSISICN5Rrj5zixP/8K++fgmqo=
