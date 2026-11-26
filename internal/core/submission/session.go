@@ -255,7 +255,7 @@ func (s *Session) received(_ context.Context, photos [][]byte) error {
 		s.mu.Unlock()
 		return nil
 	}
-	go s.run(runCtx)
+	s.startRun(runCtx)
 	return nil
 }
 
@@ -314,7 +314,7 @@ func (s *Session) retry(ctx context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
-	go s.run(runCtx)
+	s.startRun(runCtx)
 	return nil
 }
 

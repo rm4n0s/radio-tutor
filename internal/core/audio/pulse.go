@@ -128,9 +128,17 @@ func dialPulse(ctx context.Context, timeout time.Duration, opts ...PulseOptions)
 		err error
 	}
 	done := make(chan result, 1)
+	// errors.Async is called here, not in the goroutine, so that the route of a
+	// connect error starts at dialPulse: dialPulse->dialPulse.func1->NewClient->...
+	var client *pulse.Client // written and read only by the goroutine
+	connect := errors.Async(func() error {
+		var err error
+		client, err = pulse.NewClient(pulse.ClientApplicationName(o.AppName), pulse.ClientServerString(server), pulse.ClientTimeout(2*time.Second))
+		return err
+	})
 	go func() {
-		c, err := pulse.NewClient(pulse.ClientApplicationName(o.AppName), pulse.ClientServerString(server), pulse.ClientTimeout(2*time.Second))
-		done <- result{c, err}
+		err := connect()
+		done <- result{client, err}
 	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()

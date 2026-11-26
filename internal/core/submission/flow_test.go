@@ -206,7 +206,7 @@ func TestNoActiveProvider(t *testing.T) {
 	if !NoProvider(failed.Err) || !failed.CanRetry {
 		t.Errorf("Failed = %+v", failed)
 	}
-	wantRoute(t, failed.Err, "Session.grade.SubmissionNoProvider")
+	wantRoute(t, failed.Err, "Server.handleUpload->Session.received->Session.startRun->Session.startRun.func1->Session.grade.SubmissionNoProvider")
 	if NoProvider(errors.New("Other", "x")) || NoProvider(context.Canceled) {
 		t.Error("NoProvider is true for another error")
 	}
@@ -237,7 +237,7 @@ func TestProviderBuildFailure(t *testing.T) {
 	expect[PhotosReceived](t, s)
 	expect[Grading](t, s)
 	failed := expect[Failed](t, s)
-	wantRoute(t, failed.Err, "OpenAIConfigModel")
+	wantRoute(t, failed.Err, "Server.handleUpload->Session.received->Session.startRun->Session.startRun.func1->Session.grade->TestProviderBuildFailure.func1.OpenAIConfigModel")
 	if sub := e.submission(s); sub.Provider != "Test provider" || sub.Status != progress.SubmissionFailed {
 		t.Errorf("record %+v", sub)
 	}
@@ -260,7 +260,7 @@ func TestStoredPhotoMissingFailsTheRetry(t *testing.T) {
 	}
 	expect[Grading](t, s)
 	failed := expect[Failed](t, s)
-	wantRoute(t, failed.Err, "loadPhotos.SubmissionPhotoReadFailed")
+	wantRoute(t, failed.Err, "Service.Retry->Session.retry->Session.startRun->Session.startRun.func1->Session.grade->loadPhotos.SubmissionPhotoReadFailed")
 }
 
 func TestResultsOutsideTheSessionAreIgnored(t *testing.T) {

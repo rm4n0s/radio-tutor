@@ -18,21 +18,51 @@ type outcome struct {
 	downgraded grading.StructuredOutput
 }
 
-// run grades the stored photos and applies the results. It runs on a goroutine
-// of its own; ctx ends when the session is cancelled. A session that is no
-// longer grading when the answer comes (it was cancelled) drops the answer.
-func (s *Session) run(ctx context.Context) {
+// runSteps holds the two steps of a grading run that can fail, asking the
+// provider (grade) and saving the results (apply), and what they leave behind.
+// startRun makes it; after that only the goroutine of the run touches it.
+type runSteps struct {
+	grade func() error // fills out and provider; run calls it only when there is no pending answer
+	apply func() error // saves out and fills changes
+
+	names    []string
+	out      *outcome
+	provider string
+	changes  progress.Changes
+}
+
+// startRun starts run on a goroutine of its own; ctx ends when the session is
+// cancelled. The steps that can fail are wrapped with errors.Async here, on the
+// caller's goroutine (received or retry), so that the route of the error a
+// Failed event carries starts at the caller and not at the goroutine:
+// Service.Retry->Session.retry->Session.startRun->Session.startRun.func1->Session.grade->...
+func (s *Session) startRun(ctx context.Context) {
+	r := &runSteps{}
+	r.grade = errors.Async(func() error {
+		var err error
+		r.out, r.provider, err = s.grade(ctx, r.names)
+		return err
+	})
+	r.apply = errors.Async(func() error {
+		var err error
+		r.changes, err = s.apply(r.out, r.names)
+		return err
+	})
+	go s.run(r)
+}
+
+// run grades the stored photos and applies the results; startRun starts it on
+// a goroutine of its own. A session that is no longer grading when the answer
+// comes (it was cancelled) drops the answer.
+func (s *Session) run(r *runSteps) {
 	s.mu.Lock()
-	out := s.pending
-	names := slices.Clone(s.photos)
+	r.out = s.pending
+	r.names = slices.Clone(s.photos)
 	s.mu.Unlock()
 
-	if out == nil {
-		var providerName string
-		var err error
-		out, providerName, err = s.grade(ctx, names)
-		if err != nil {
-			s.failRun(err, providerName)
+	if r.out == nil {
+		if err := r.grade(); err != nil {
+			s.failRun(err, r.provider)
 			return
 		}
 	}
@@ -47,6 +77,40 @@ func (s *Session) run(ctx context.Context) {
 	s.state = stApplying
 	s.mu.Unlock()
 
+	if err := r.apply(); err != nil {
+		// The answer is kept: Retry applies it again without asking the
+		// provider a second time.
+		s.persistFailure(s.svc.base, err, r.out.provider)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.pending = r.out
+		s.state = stFailed
+		s.emit(Failed{Err: err, CanRetry: true})
+		return
+	}
+	out := r.out
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pending = nil
+	s.state = stDone
+	if out.downgraded != "" {
+		s.svc.opts.Log.Warn("the provider used a weaker structured output mode than configured; the parent should change the setting",
+			"provider", out.provider, "mode", string(out.downgraded))
+	}
+	s.emit(Graded{
+		Results:    slices.Clone(out.results),
+		Changes:    r.changes,
+		PageNotes:  out.pageNotes,
+		Provider:   out.provider,
+		Model:      out.model,
+		Downgraded: out.downgraded,
+	})
+	s.finish()
+}
+
+// apply applies the results of out to the save file and marks the submission
+// graded. The caller holds s.persistMu.
+func (s *Session) apply(out *outcome, names []string) (progress.Changes, error) {
 	var changes progress.Changes
 	err := s.persist(s.svc.base, func(p *progress.Progress, sub *progress.Submission) error {
 		var err error
@@ -63,34 +127,7 @@ func (s *Session) run(ctx context.Context) {
 		sub.Error = ""
 		return nil
 	})
-	if err != nil {
-		// The answer is kept: Retry applies it again without asking the
-		// provider a second time.
-		s.persistFailure(s.svc.base, err, out.provider)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.pending = out
-		s.state = stFailed
-		s.emit(Failed{Err: err, CanRetry: true})
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pending = nil
-	s.state = stDone
-	if out.downgraded != "" {
-		s.svc.opts.Log.Warn("the provider used a weaker structured output mode than configured; the parent should change the setting",
-			"provider", out.provider, "mode", string(out.downgraded))
-	}
-	s.emit(Graded{
-		Results:    slices.Clone(out.results),
-		Changes:    changes,
-		PageNotes:  out.pageNotes,
-		Provider:   out.provider,
-		Model:      out.model,
-		Downgraded: out.downgraded,
-	})
-	s.finish()
+	return changes, err
 }
 
 // failRun moves a grading session to failed, unless it was cancelled meanwhile.

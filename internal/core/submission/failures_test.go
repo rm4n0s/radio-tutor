@@ -150,6 +150,7 @@ func TestApplyFailureKeepsTheAnswerForRetry(t *testing.T) {
 	if !failed.CanRetry {
 		t.Error("cannot retry")
 	}
+	wantRoute(t, failed.Err, "Server.handleUpload->Session.received->Session.startRun->Session.startRun.func2->Session.apply->Session.persist->Store.Update->Store.saveFile->WriteJSONAtomic->writeJSONAtomic->writeFileAtomic.TempFileCreateFailed")
 	if ep := e.loadAfter(unlock, "ann").Exercises["e1"]; ep.Attempts != 0 {
 		t.Errorf("results were applied: %+v", ep)
 	}

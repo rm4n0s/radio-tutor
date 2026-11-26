@@ -610,9 +610,9 @@ func TestNewPulseSinkErrors(t *testing.T) {
 		{"no server known", map[string]string{"PULSE_SERVER": "", "XDG_RUNTIME_DIR": ""}, context.Background(), PulseOptions{}, 0,
 			"NewPulseSink->dialPulse.PulseNoServer"},
 		{"no socket", map[string]string{"PULSE_SERVER": "", "XDG_RUNTIME_DIR": filepath.Join(dir, "missing")}, context.Background(), PulseOptions{}, 0,
-			"NewClient->Connect->connect.PulseDialFailed"},
+			"NewPulseSink->dialPulse->dialPulse.func1->NewClient->Connect->connect.PulseDialFailed"},
 		{"explicit server without a socket", nil, context.Background(), PulseOptions{Server: "unix:" + filepath.Join(dir, "none")}, 0,
-			"NewClient->Connect->connect.PulseDialFailed"},
+			"NewPulseSink->dialPulse->dialPulse.func1->NewClient->Connect->connect.PulseDialFailed"},
 		{"cancelled", nil, cancelled, PulseOptions{Server: "unix:" + silent}, 0,
 			"NewPulseSink->dialPulse.PulseConnectCanceled"},
 		{"cancelled while connecting", nil, nil, PulseOptions{Server: "unix:" + silent}, 0,
@@ -650,8 +650,8 @@ func TestOpenDefaultSinkFallsBackToSilent(t *testing.T) {
 		route string
 	}{
 		{"no server known", map[string]string{"PULSE_SERVER": "", "XDG_RUNTIME_DIR": ""}, "OpenDefaultSink->openPlatformSink->NewPulseSink->dialPulse.PulseNoServer"},
-		{"no socket at PULSE_SERVER", map[string]string{"PULSE_SERVER": "unix:" + filepath.Join(dir, "none")}, "NewClient->Connect->connect.PulseDialFailed"},
-		{"no socket in the runtime dir", map[string]string{"PULSE_SERVER": "", "XDG_RUNTIME_DIR": dir}, "NewClient->Connect->connect.PulseDialFailed"},
+		{"no socket at PULSE_SERVER", map[string]string{"PULSE_SERVER": "unix:" + filepath.Join(dir, "none")}, "OpenDefaultSink->openPlatformSink->NewPulseSink->dialPulse->dialPulse.func1->NewClient->Connect->connect.PulseDialFailed"},
+		{"no socket in the runtime dir", map[string]string{"PULSE_SERVER": "", "XDG_RUNTIME_DIR": dir}, "OpenDefaultSink->openPlatformSink->NewPulseSink->dialPulse->dialPulse.func1->NewClient->Connect->connect.PulseDialFailed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
