@@ -54,7 +54,7 @@ Before reporting a task as finished, run `gofmt` (on `cmd` and `internal`), `go 
 - Pass `context.Context` as the first parameter of anything that does I/O (files, processes, network, AI requests, audio). Name it `ctx`. Name a Glutter `BuildContext` `bc`
 - Tests are table-driven
 - No global mutable state and no singletons. Package-level read-only values are fine and are never reassigned
-- Prefer the standard library. Allowed dependencies: `github.com/rm4n0s/glutter` (v1.17.0 or newer), `github.com/rm4n0s/errors`, what Glutter brings in (`golang.org/x/text`, `golang.org/x/image`, `golang.org/x/sys`, `github.com/go-text/typesetting`, `github.com/godbus/dbus/v5`), `github.com/jfreymuth/oggvorbis` (Ogg Vorbis decoding, with the `github.com/jfreymuth/vorbis` it brings in), and `rsc.io/qr` (QR codes). Audio output through PulseAudio or PipeWire's PulseAudio server uses `internal/core/pulse`, a copy of `github.com/jfreymuth/pulse` v0.1.3 (MIT, license in `internal/core/pulse/LICENSE`) that is project code: it follows these rules, except that it keeps upstream's API without `context.Context` (SPEC §5), and a change to it keeps it comparable with upstream. A step that first imports one of them adds it with `go get <module>@<version>`. Ask before adding any other
+- Prefer the standard library. Allowed dependencies: `github.com/rm4n0s/glutter` (v1.17.0 or newer), `github.com/rm4n0s/errors` (v0.3.0 or newer), what Glutter brings in (`golang.org/x/text`, `golang.org/x/image`, `golang.org/x/sys`, `github.com/go-text/typesetting`, `github.com/godbus/dbus/v5`), `github.com/jfreymuth/oggvorbis` (Ogg Vorbis decoding, with the `github.com/jfreymuth/vorbis` it brings in), and `rsc.io/qr` (QR codes). Audio output through PulseAudio or PipeWire's PulseAudio server uses `internal/core/pulse`, a copy of `github.com/jfreymuth/pulse` v0.1.3 (MIT, license in `internal/core/pulse/LICENSE`) that is project code: it follows these rules, except that it keeps upstream's API without `context.Context` (SPEC §5), and a change to it keeps it comparable with upstream. A step that first imports one of them adds it with `go get <module>@<version>`. Ask before adding any other
 - AI providers are reached with `net/http` and `encoding/json`; no AI SDKs (SPEC D8)
 - **No cgo**: never write `import "C"`. If a C library is ever needed, ask first
 - Only Glutter's UI thread touches widgets and render objects. Other goroutines (audio, the phone server, grading) hand work over through `SetState` or the binding's `Post`
@@ -67,7 +67,7 @@ Before reporting a task as finished, run `gofmt` (on `cmd` and `internal`), `go 
 - Read Glutter's source in the Go module cache when its behavior is unclear; its `docs/SPEC.md` describes its design (§26 for SVG)
 
 ## Error handling
-Use `github.com/rm4n0s/errors` for all errors. Never use `fmt.Errorf`, and never import the standard library `errors` package: this package re-exports `errors.Is`, `errors.As` and `errors.Unwrap`, so a single import covers everything. Read `AI_GUIDE.md` of github.com/rm4n0s/errors (in the Go module cache: `go list -m -f '{{.Dir}}' github.com/rm4n0s/errors`) before writing error code.
+Use `github.com/rm4n0s/errors` for all errors. Never use `fmt.Errorf`, and never import the standard library `errors` package: this package re-exports `errors.Is`, `errors.As`, `errors.Unwrap` and `errors.Join`, so a single import covers everything. Read `AI_GUIDE.md` of github.com/rm4n0s/errors (in the Go module cache: `go list -m -f '{{.Dir}}' github.com/rm4n0s/errors`) before writing error code.
 
 **Creating errors**
 - New failure with a fixed message: `errors.New("Tag", "message", "key", value, ...)` (all metadata in this one call, never `New(...).SetMetadata(...)`)
@@ -82,14 +82,23 @@ Use `github.com/rm4n0s/errors` for all errors. Never use `fmt.Errorf`, and never
 **Propagating errors**
 - If the error already came from this package, return it untouched: `return err`. Re-wrapping it would replace the Tag and the stack and break route tests
 - Functions return the plain `error` interface, never `*errors.Error`
-- `errors.FromError(err)` is a plain type assertion. It fails if something else wrapped the error, so don't wrap these errors with anything
+- `errors.FromError(err)` is a plain type assertion. It fails if something else wrapped the error, so don't wrap these errors with anything (it also returns `ok=false` for a joined error, see "Goroutines")
+
+**Goroutines**
+- A goroutine's stack does not contain the function that started it, so work whose error leaves the goroutine (a result channel whose error the parent returns, an event such as the submission's `Failed`, a result read by another loop) is handed off through `errors.Async`, called on the parent's side and run in the child: `work := errors.Async(func() error { return s.grade(ctx) })`, then `go func() { done <- work() }()`. The route then starts at the function that called `Async`, as if the closure had been called there: `Session.retry->Session.startRun->Session.startRun.func1->Session.grade.SubmissionNoProvider`. Calling `Async` inside the goroutine is wrong (the parent is lost); for a worker pool or queue, call it where the job is submitted
+- Only an error the function **returns** passes through `Async`; one sent on a channel from inside it keeps the goroutine's own route. If the work produces a value, assign it from inside the closure
+- `errors.AsyncRecover` is `Async` that also turns a panic into an `*Error` with the Tag `errors.TagPanic`. Use it only where a panic of that goroutine must become an error (the spec says so, or the code already recovers by hand); never just because it exists. Glutter's `State.Go` already recovers panics
+- Errors of several goroutines are combined with `errors.Join` (one slot per goroutine, then `errors.Join(errs...)`), and the caller reads them back with `errors.All(err)`, which returns every `*errors.Error` inside a joined or wrapped error
+- An `*errors.Error` is not safe for concurrent use: never call `SetMetadata`, `RemoveMetadata` or `SetMessage` on an error that another goroutine can still reach
+- A goroutine whose errors never leave it needs none of this. That includes the GUI's `State.Go` goroutines that log the error themselves and hand the UI thread only what it shows (a message from the Tag) through `SetState`
 
 **Inspecting errors**
 - `appErr, ok := errors.FromError(err)`, then use `appErr.Tag`, `appErr.Metadata`, `appErr.Message`
 - Use `errors.Is` / `errors.As` / `errors.Unwrap` for the underlying cause stored in `OriginalErr`
+- A joined error (`errors.Join`) is read with `for _, e := range errors.All(err)`, never with `FromError`
 
 **Testing errors**
-- Every new failure case gets its own unique Tag and a test that asserts the route, not just that an error occurred:
+- Every new failure case gets its own unique Tag and a test that asserts the route, not just that an error occurred (for work handed to a goroutine, the whole route from the function that called `errors.Async` down to the Tag; for a joined error, check each element of `errors.All(err)`):
   ```go
   appErr, ok := errors.FromError(err)
   if !ok {
@@ -99,7 +108,7 @@ Use `github.com/rm4n0s/errors` for all errors. Never use `fmt.Errorf`, and never
       t.Errorf("unexpected failure path: %s", appErr.Route())
   }
   ```
-- A route lists the call chain from outermost to innermost (`Type.Method` or `Func`, joined by `->`) and ends with the Tag. `HasRoute` matches by substring
+- A route lists the call chain from outermost to innermost (`Type.Method` or `Func`, joined by `->`) and ends with the Tag. `HasRoute` matches by substring. Routes never contain Go runtime frames (`goexit`, `main`, `gopanic`); an error from a goroutine started without `Async` starts at the goroutine's function
 - Log errors with `slog`, passing the error as an attribute (`l.Error("failed", "err", err)`): `*errors.Error` is a `slog.LogValuer`. Do not call `ToJson` or `json.Marshal` on an error yourself
 
 ## Git and GitHub
