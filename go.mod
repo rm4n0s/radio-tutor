@@ -2,6 +2,8 @@ module github.com/rm4n0s/radio-tutor
 
 go 1.27
 
+toolchain go1.27.4
+
 require (
 	github.com/jfreymuth/oggvorbis v1.0.5
 	github.com/rm4n0s/errors v0.3.1
