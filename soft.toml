@@ -1,0 +1,13 @@
+# Radio Tutor's desktop application, for Soft (github.com/rm4n0s/soft): when Soft installs Radio
+# Tutor, it gets a menu entry with its icon. The programs under scripts are development tools and
+# install as command-line programs.
+
+[[app]]
+cmd        = "./cmd/radio-tutor"
+name       = "Radio Tutor"
+comment    = "Animated, narrated lessons and exercises for children"
+categories = ["Education"]
+keywords   = ["tutor", "lessons", "children", "school", "cassette"]
+id         = "dev.radiotutor.app"
+wm-class   = "dev.radiotutor.app"
+icon       = "internal/gui/app/icon.png"
